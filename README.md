@@ -1,6 +1,6 @@
 # 巡检通
 
-[下载 Windows 64 位完整资料包](https://github.com/Bbqzi/xj-system/releases/download/v1.0.0/Xunjian-Windows64.zip) · [使用说明](使用说明.txt) · [接口说明](接口说明.md)
+[下载 Windows 64 位完整资料包](https://github.com/Bbqzi/xj-system/raw/refs/heads/main/downloads/Xunjian-Windows64.zip) · [使用说明](使用说明.txt) · [接口说明](接口说明.md)
 
 下载完整资料包，全部解压到可写目录，双击「启动巡检通.bat」。请保留运行窗口。首次打开为示例空间，点右上角切换至正式空间，再导入项目台账。
 
