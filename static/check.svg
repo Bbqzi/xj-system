@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 156 120" fill="none">
+<defs><linearGradient id="b" x2=".8" y2="1"><stop stop-color="#91d7ff"/><stop offset=".55" stop-color="#529aff"/><stop offset="1" stop-color="#3374eb"/></linearGradient>
+<linearGradient id="w" x2=".4" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#dcf0ff"/></linearGradient>
+<linearGradient id="c" x2=".3" y2="1"><stop stop-color="#fff0b6"/><stop offset="1" stop-color="#ffb443"/></linearGradient></defs>
+<ellipse cx="83" cy="102" rx="59" ry="9" fill="#94c1ff" opacity=".29"/>
+<path d="M37 92Q4 59 20 55q11-1 17 37M117 88q7-37 23-41 14 11-23 41" fill="#b0daff"/>
+<g transform="matrix(1 .19 -.17 1 48 5)">
+<rect x="3" y="0" width="71" height="90" rx="7" fill="#3068dc"/>
+<rect width="70" height="91" y="1" rx="7" fill="url(#b)"/>
+<rect x="7" y="10" width="56" height="73" rx="3" fill="url(#w)"/>
+<rect x="18" y="4" width="35" height="10" rx="4" fill="#2768cd"/>
+<path d="M19 8h33v6H19Z" fill="#478ef0"/><path d="M19 6q0-3 3-3h7q1-6 7-6t6 6h7q3 0 3 3v5H19Z" fill="url(#b)" stroke="#a2ddff"/>
+<circle cx="36" cy="2" r="2" fill="#f1fcff"/>
+<path d="M15 28l4 4 8-10m-12 24 4 4 8-10m-12 24 4 4 8-10" stroke="#3e91ff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M34 27h19M34 45h19M34 63h15" stroke="#90bdff" stroke-width="4" stroke-linecap="round"/>
+</g>
+<g transform="rotate(37 106 70)">
+<rect x="99" y="33" width="14" height="63" rx="5" fill="#ffab42"/><rect x="99" y="33" width="10" height="63" rx="4" fill="url(#c)"/>
+<path d="M99 94h14l-7 14Z" fill="#ffda94"/><path d="M103 102h6l-3 6Z" fill="#347be3"/>
+<path d="M99 44h14" stroke="#fff5d8" stroke-width="4"/>
+</g><path d="M23 21v12m-6-6h12m100 61v9m-5-4h10" stroke="#8ac7ff" stroke-width="3" stroke-linecap="round"/>
+<circle cx="133" cy="32" r="4" fill="#acceff"/></svg>

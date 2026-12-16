@@ -1,0 +1,11 @@
+﻿界面图标采用 Lucide 0.468.0。许可见 static/LICENSE-lucide.txt。
+示例空间的演示照片选自 Unsplash，仅用于界面演示，与真实检查项目无关。
+https://unsplash.com/license
+https://images.unsplash.com/photo-1509391366360-2e959784a276
+https://images.unsplash.com/photo-1621905251189-08b45d6a269e
+https://images.unsplash.com/photo-1559302504-64aae6ca6b6d
+https://images.unsplash.com/photo-1558449028-b53a39d100fc
+https://images.unsplash.com/photo-1508514177221-188b1cf16e9d
+https://images.unsplash.com/photo-1581092918056-0c4c3acd3789
+
+Windows 解压版含 Python 3.12.10 官方可嵌入发行包与 PyPI 第三方库。许可见 runtime/LICENSE.txt 及 runtime/packages 下各库的 dist-info 目录。

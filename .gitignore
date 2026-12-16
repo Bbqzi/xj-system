@@ -1,0 +1,7 @@
+data/
+*.db*
+.env*
+__pycache__/
+runtime/
+.venv/
+备份目录.txt
