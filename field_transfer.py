@@ -1,0 +1,155 @@
+"""Offline field packages. Never extract uploaded paths onto disk."""
+import hashlib
+import json
+import zipfile
+import zlib
+from collections import defaultdict
+from datetime import datetime
+from io import BytesIO
+from uuid import UUID
+
+from fastapi import HTTPException, UploadFile
+from storage import connect, fail, load_image, log, record, snapshot, stamp, write_photo
+
+
+def catalog(space):
+    with connect(space) as (db, _):
+        state = snapshot(db)
+        counted = [row[0] for row in db.execute(
+            "SELECT uid FROM field_ids JOIN visits ON local_id=visits.id WHERE kind='visits' AND checked IS NOT NULL")]
+        receipts = {row[0]:row[1] for row in db.execute(
+            "SELECT uid,submitted FROM field_ids JOIN visits ON local_id=visits.id WHERE kind='visits' AND checked IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM field_ids child WHERE child.owner=field_ids.uid AND "
+            "((child.kind='issues' AND NOT EXISTS (SELECT 1 FROM issues WHERE id=child.local_id)) OR "
+            "(child.kind='photos' AND NOT EXISTS (SELECT 1 FROM photos WHERE id=child.local_id))))")}
+        projects = [{k:p[k] for k in ('id','name','type','address','contact','phone','annual','completed')}
+                    for p in state['projects']]
+        return dict(version=1, space=space, workspace=state['workspaceId'], updated=stamp(),
+                    projects=projects, received=list(receipts), receipts=receipts, counted=counted)
+
+
+def require(condition, message='压缩包数据或关联不完整'):
+    if not condition:
+        fail(message)
+
+
+def parse(z, workspace):
+    entries = z.infolist()
+    require(len(entries) <= 10004 and len(entries)==len(set(z.namelist())), '文件数量异常或重名')
+    require(sum(i.file_size for i in entries)<=210*1024**2,'数据包过大，请分次导出')
+    require(all(i.file_size<=(20 if i.filename.startswith('attachments/') else 10)*1024**2 for i in entries))
+    def data(name):
+        return json.loads(z.read(name+'.json'))
+    m=data('manifest')
+    require(m['version']==1,'不支持的数据包版本')
+    require(m['workspace']==workspace,'项目库不同，请切换到原空间后导入，不能按名称合并')
+    projects=data('projects')
+    names={p['id']:p['name'] for p in projects}
+    require(len(names)==len(projects) and all(type(k) is int and isinstance(v,str) for k,v in names.items()))
+    visits=data('inspections')
+    issues=data('issues')
+    photos=m['attachments']
+    require(visits and (len(visits),len(issues),len(photos))==(m['visits'],m['issues'],m['photos']))
+    seen=set()
+    for item in visits+issues+photos:
+        uid=item['id']
+        require(str(UUID(uid))==uid and uid not in seen,'记录 ID 重复或无效')
+        seen.add(uid)
+    byvisit=defaultdict(list)
+    attachments={a['id']:a for a in photos}
+    require(set(z.namelist())=={'manifest.json','projects.json','issues.json','inspections.json'}|
+            {'attachments/'+key for key in attachments})
+    visit_ids={v['id'] for v in visits}
+    for i in issues:
+        require(i['visit'] in visit_ids and isinstance(i['photos'],list) and len(i['photos'])<=4)
+        byvisit[i['visit']].append(i)
+        for key in i['photos']:
+            a=attachments.pop(key)
+            require(a['issue']==i['id'])
+            buf=z.read('attachments/'+key)
+            require(hashlib.sha256(buf).hexdigest()==a['sha256'],'照片内容校验失败')
+            load_image(UploadFile(file=BytesIO(buf)))
+    require(not attachments)
+    return visits,byvisit,names,{a['id']:a for a in photos}
+
+
+def transfer(space,file,commit,mapping,skip,check_model,validate):
+    try:
+        require(not file.size or file.size<=215*1024**2,'文件过大，请分次导出')
+        targets,excluded=json.loads(mapping),set(json.loads(skip))
+        with zipfile.ZipFile(file.file) as z, connect(space,commit) as (db,made):
+            workspace=db.execute('SELECT uid FROM workspace_info').fetchone()[0]
+            visits,groups,names,photos=parse(z,workspace)
+            result=dict(rows=[],added=0,issues=0,photos=0,duplicates=0,skipped=0)
+            for v in visits:
+                uid=v['id']
+                require(type(v['project']) is int and v['project'] in names)
+                datetime.fromisoformat(v['submitted'])
+                items=groups[uid]
+                images=[photos[k] for i in items for k in i['photos']]
+                digest=hashlib.sha256(json.dumps([v,items,images],sort_keys=True).encode()).hexdigest()
+                old=db.execute('SELECT * FROM field_ids WHERE uid=?',(uid,)).fetchone()
+                pid=v['project']
+                project=db.execute('SELECT * FROM projects WHERE id=?',(pid,)).fetchone()
+                if not project and uid in targets:
+                    pid=int(targets[uid])
+                    project=record(db,'projects',pid)
+                status='可导入'
+                if old:
+                    if old['digest']!=digest:
+                        status='冲突：同一 ID 内容不同，保留电脑原件'
+                    elif not db.execute('SELECT id FROM visits WHERE id=?',(old['local_id'],)).fetchone():
+                        status='冲突：已移入回收站，请在电脑恢复'
+                    else:
+                        status='重复'
+                        result['duplicates']+=1
+                elif not project:
+                    status='项目缺失'
+                elif any(db.execute('SELECT 1 FROM field_ids WHERE uid=?',(i['id'],)).fetchone() for i in items+images):
+                    status='冲突：问题或照片 ID 已使用'
+                if status=='可导入':
+                    try:
+                        c=check_model(checked=v['checked'],inspector=v['inspector'],training=v['training'],
+                            duty=v['duty'],note=v['note'],no_issues=not items,
+                            issues=[dict(text=i['text'],due=i['due'],count=len(i['photos'])) for i in items])
+                        validate(c,len(images))
+                    except HTTPException as e:
+                        status='校验失败：'+str(e.detail)
+                    except ValueError:
+                        status='校验失败：请核对检查人及问题长度'
+                result['rows'].append(dict(id=uid,name=names[v['project']],target=project['name'] if project else '',
+                    day=v['checked'],inspector=v['inspector'],issues=len(items),photos=len(images),status=status))
+                if not commit or status=='重复':
+                    continue
+                if uid in excluded:
+                    result['skipped']+=1
+                    continue
+                require(status=='可导入',status+'，请重新预览')
+                def remember(key,kind,local):
+                    db.execute('INSERT INTO field_ids VALUES(?,?,?,?,?,?)',
+                               (key,kind,local,uid,digest,v['submitted']))
+                plan=db.execute("""INSERT INTO plans(id,title,date,inspector,note)
+                    VALUES((SELECT max(coalesce((SELECT max(id) FROM plans),0),
+                    coalesce((SELECT highest FROM reserved_ids WHERE kind='plans'),0))+1),?,?,?,?)""",
+                    ('手机检查 · '+project['name'][:120],c.checked,c.inspector,'现场独立检查')).lastrowid
+                vid=db.execute("""INSERT INTO visits(plan,project,checked,inspector,training,duty,note,position)
+                    VALUES(?,?,?,?,?,?,?,1)""",(plan,pid,c.checked,c.inspector,c.training,c.duty,c.note)).lastrowid
+                remember(uid,'visits',vid)
+                for i,f in zip(items,c.issues):
+                    iid=db.execute("""INSERT INTO issues(id,visit,text,due)
+                        VALUES((SELECT max(coalesce((SELECT max(id) FROM issues),0),
+                        coalesce((SELECT highest FROM reserved_ids WHERE kind='issues'),0))+1),?,?,?)""",
+                        (vid,f.text,f.due)).lastrowid
+                    remember(i['id'],'issues',iid)
+                    log(db,iid,'登记隐患',f.text)
+                    for key in i['photos']:
+                        buf,suffix=load_image(UploadFile(file=BytesIO(z.read('attachments/'+key))))
+                        photo_id=write_photo(db,space,made,project,iid,'整改前',c.checked,0,buf,suffix)
+                        remember(key,'photos',photo_id)
+                result['added']+=1
+                result['issues']+=len(items)
+                result['photos']+=len(images)
+            return result
+    except (zlib.error,KeyError,ValueError,TypeError,AttributeError,zipfile.BadZipFile,RuntimeError,OverflowError,EOFError):
+        fail('数据包损坏、格式不符合或引用缺失，整批未导入')
+

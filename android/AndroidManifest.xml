@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.xny.fielddesk" android:versionCode="1" android:versionName="1.0.0">
+ <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+ <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
+ <queries><intent><action android:name="android.media.action.IMAGE_CAPTURE"/></intent></queries>
+ <application android:label="新能源检查工作台" android:icon="@drawable/icon" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+  <provider android:name=".PhotoProvider" android:authorities="cn.xny.fielddesk.photos" android:exported="false" android:grantUriPermissions="true"/>
+  <activity android:name=".Main" android:exported="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|uiMode" android:launchMode="singleTask">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity>
+ </application>
+</manifest>

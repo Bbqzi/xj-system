@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1,viewport-fit=cover"
+  /><meta name="theme-color" content="#10566a" /><link rel="manifest" href="app.webmanifest" /><title>
+    新能源检查工作台 · 现场
+  </title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #eff4f7;
+      color: #163249;
+      font: 16px/1.55 system-ui;
+      overflow-wrap: anywhere;
+    }
+    main,
+    header,
+    nav {
+      max-width: 620px;
+      margin: auto;
+      padding: 16px;
+    }
+    header,
+    nav,
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    header {
+      background: #10566a;
+      color: white;
+    }
+    main {
+      padding-bottom: 125px;
+    }
+    nav {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: white;
+      padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+      box-shadow: 0 -4px 20px #1231;
+    }
+    nav button {
+      flex: 1;
+      padding: 8px 0;
+    }
+    button,
+    input,
+    textarea,
+    select,
+    .file {
+      font: inherit;
+      min-height: 48px;
+      min-width: 0;
+      max-width: 100%;
+      border: 0;
+      border-radius: 12px;
+      padding: 11px;
+      color: inherit;
+    }
+    input,
+    textarea,
+    select {
+      border: 1px solid #cad9df;
+      background: white;
+      width: 100%;
+      margin: 4px 0 12px;
+    }
+    textarea {
+      min-height: 100px;
+    }
+    button,
+    .file {
+      background: #e3f0f3;
+      color: #10566a;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+    }
+    button:disabled {
+      opacity: 0.5;
+    }
+    .main,
+    .active {
+      background: #096e78;
+      color: white;
+    }
+    section,
+    .card {
+      display: block;
+      background: white;
+      border-radius: 18px;
+      padding: 16px;
+      margin-bottom: 12px;
+      box-shadow: 0 2px 9px #1231;
+    }
+    h2,
+    h3,
+    p {
+      margin: 0 0 12px;
+    }
+    small,
+    #message {
+      color: #526c80;
+      white-space: pre-wrap;
+    }
+    #message {
+      display: block;
+      font-size: 14px;
+      margin-bottom: 10px;
+    }
+    .wide {
+      width: 100%;
+      display: block;
+      margin: 9px 0;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .grid b {
+      font-size: 26px;
+      display: block;
+    }
+    .hero {
+      background: #10566a;
+      color: white;
+    }
+    .hero small {
+      color: #d5eef0;
+    }
+    .card {
+      text-align: left;
+      width: 100%;
+      font-weight: 400;
+    }
+    .card b {
+      display: block;
+      font-size: 18px;
+    }
+    img {
+      width: 100%;
+      max-height: 42vh;
+      object-fit: contain;
+      border-radius: 10px;
+    }
+    .danger {
+      color: #a42e25;
+      background: #fff0ed;
+    }
+    summary {
+      padding: 12px 0;
+    }
+    #flash {
+      position: fixed;
+      left: 6%;
+      right: 6%;
+      bottom: 90px;
+      background: #162f42;
+      color: white;
+      border-radius: 14px;
+      padding: 12px;
+      pointer-events: none;
+    }
+    #flash:empty {
+      display: none;
+    }
+  </style>
+  <header><strong>新能源检查工作台</strong><span id="net"></span></header>
+  <main>
+    <small id="message"></small>
+    <div id="view">正在读取本地数据…</div>
+  </main>
+  <nav></nav>
+  <div id="flash" role="status"></div>
+  <script src="zip.js"></script>
+  <script src="mobile.js"></script>
+</html>

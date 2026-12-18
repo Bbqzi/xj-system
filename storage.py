@@ -49,15 +49,26 @@ def record(db, table, rid):
     return dict(obj)
 
 
-SCHEMA = """
+FIELD_SCHEMA = """
+CREATE TABLE IF NOT EXISTS field_ids(
+ uid TEXT PRIMARY KEY, kind TEXT NOT NULL, local_id INTEGER NOT NULL,
+ owner TEXT NOT NULL, digest TEXT NOT NULL, submitted TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS field_owner ON field_ids(owner);
+"""
+SCHEMA = FIELD_SCHEMA + """
+CREATE TABLE IF NOT EXISTS workspace_info(uid TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS recycle(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, deleted_at TEXT, nphotos INTEGER, payload TEXT);
+CREATE TABLE IF NOT EXISTS reserved_ids(kind TEXT PRIMARY KEY, highest INTEGER);
 CREATE TABLE IF NOT EXISTS projects(
- id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, type TEXT NOT NULL, address TEXT,
+ id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, type TEXT NOT NULL, address TEXT,
  contact TEXT, phone TEXT, extra TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS plans(
  id INTEGER PRIMARY KEY, title TEXT, date TEXT, inspector TEXT, note TEXT);
 CREATE TABLE IF NOT EXISTS visits(
  id INTEGER PRIMARY KEY AUTOINCREMENT, plan INTEGER REFERENCES plans, project INTEGER REFERENCES projects,
- checked TEXT, inspector TEXT, training TEXT, duty TEXT, note TEXT, UNIQUE(plan,project));
+ checked TEXT, inspector TEXT, training TEXT, duty TEXT, note TEXT, position INTEGER NOT NULL DEFAULT 0,
+ UNIQUE(plan,project));
 CREATE TABLE IF NOT EXISTS issues(
  id INTEGER PRIMARY KEY, visit INTEGER REFERENCES visits, text TEXT, due TEXT,
  state TEXT DEFAULT '待整改', feedback TEXT DEFAULT '', received TEXT, closed TEXT, revision INTEGER DEFAULT 0);
@@ -105,10 +116,44 @@ def photo_path(p, stage, day, iid, suffix, instant):
     return f"{folder(p)}/{day}/隐患{iid:05d}/{stage}/{instant.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:10]}.{suffix}"
 
 
+def backup_root(space):
+    return BACKUP if space == "work" else DATA / "demo" / "示例备份"
+
+
 def paths(space, rel):
-    return DATA / space / "photos" / rel, (
-        BACKUP if space == "work" else DATA / "demo" / "示例备份"
-    ) / space / rel
+    return DATA / space / "photos" / rel, backup_root(space) / space / rel
+
+
+def prune_empty(directory, stop):
+    """Remove empty folders left behind after a project's photos were deleted."""
+    try:
+        directory, stop = directory.resolve(), stop.resolve()
+        while directory != stop and stop in directory.parents:
+            try:
+                directory.rmdir()
+            except OSError:
+                break
+            directory = directory.parent
+    except OSError:
+        pass
+
+
+def remove_photo_files(space, rel):
+    """Delete one photo from both the original and the backup location."""
+    removed = 0
+    original_root = DATA / space / "photos"
+    copied_root = backup_root(space) / space
+    for root, folder in ((original_root, original_root), (copied_root, copied_root)):
+        path = root / rel
+        try:
+            path.unlink()
+            removed += 1
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+        prune_empty(path.parent, folder)
+    return removed
 
 
 def write_photo(db, space, made, p, iid, stage, day, revision, content, suffix, instant=None):
@@ -131,8 +176,8 @@ def write_photo(db, space, made, p, iid, stage, day, revision, content, suffix, 
             f.write(content)
         if hashlib.sha256(target.read_bytes()).hexdigest() != sha:
             fail("照片校验失败，请重试")
-    db.execute(
-        "INSERT INTO photos(issue,project,stage,day,time,revision,path,digest,size) VALUES(?,?,?,?,?,?,?,?,?)",
+    return db.execute(
+        "INSERT INTO photos(id,issue,project,stage,day,time,revision,path,digest,size) VALUES((SELECT max(coalesce((SELECT max(id) FROM photos),0),coalesce((SELECT highest FROM reserved_ids WHERE kind='photos'),0))+1),?,?,?,?,?,?,?,?,?)",
         (
             iid,
             p["id"],
@@ -144,7 +189,7 @@ def write_photo(db, space, made, p, iid, stage, day, revision, content, suffix, 
             sha,
             len(content),
         ),
-    )
+    ).lastrowid
 
 
 def read_photo(space, ph):
@@ -181,7 +226,7 @@ def load_image(file):
 
 def log(db, iid, action, note="", when=None):
     db.execute(
-        "INSERT INTO events(issue,action,note,time) VALUES(?,?,?,?)",
+        "INSERT INTO events(id,issue,action,note,time) VALUES((SELECT max(coalesce((SELECT max(id) FROM events),0),coalesce((SELECT highest FROM reserved_ids WHERE kind='events'),0))+1),?,?,?,?)",
         (iid, action, note, when or stamp()),
     )
 
@@ -192,30 +237,69 @@ def state(i):
 
 def snapshot(db):
     res = {
-        k: rows(db, f"SELECT * FROM {k} ORDER BY id")
-        for k in ("projects", "plans", "visits", "issues", "events", "photos")
+        k: rows(db, f"SELECT * FROM {k} ORDER BY id") for k in ("projects", "plans", "events", "photos")
     }
+    # 计划内项目按人工排定的 position 顺序返回；旧库在 init() 中已用 id 回填。
+    res["visits"] = rows(db, "SELECT * FROM visits ORDER BY plan, position, id")
+    res["issues"] = rows(db, "SELECT * FROM issues ORDER BY id")
     for p in res["projects"]:
         p["extra"] = json.loads(p["extra"])
+        p["annual"] = json.loads(p.get("annual", "{}"))
+        p["completed"] = {}
+    projects = {p["id"]: p for p in res["projects"]}
+    for visit in res["visits"]:
+        if visit["checked"]:
+            counts = projects[visit["project"]]["completed"]
+            year = visit["checked"][:4]
+            counts[year] = counts.get(year, 0) + 1
     for i in res["issues"]:
         i["status"] = state(i)
+    res["workspaceId"] = db.execute("SELECT uid FROM workspace_info").fetchone()[0]
+    res["recycled"] = rows(db, "SELECT id,title,deleted_at,nphotos FROM recycle ORDER BY id DESC")
     res["today"] = today()
     return res
+
+
+def migrate_annual(db):
+    columns = {r[1] for r in db.execute("PRAGMA table_info(projects)")}
+    if "last_custom" not in columns:
+        db.execute("ALTER TABLE projects ADD COLUMN last_custom TEXT NOT NULL DEFAULT ''")
+    if "annual" not in columns:
+        db.execute("ALTER TABLE projects ADD COLUMN annual TEXT NOT NULL DEFAULT '{}'")
 
 
 def init():
     for space in ("demo", "work"):
         (DATA / space).mkdir(parents=True, exist_ok=True)
+        # WAL lets page reads continue while photos are being saved; the setting is kept in the file.
+        raw = sqlite3.connect(DATA / space / "records.db", timeout=30)
+        try:
+            raw.execute("PRAGMA journal_mode=WAL")
+        finally:
+            raw.close()
         with connect(space) as (db, made):
             db.executescript(SCHEMA)
             db.execute("BEGIN IMMEDIATE")
-            if space == "demo" and not db.execute("SELECT 1 FROM projects").fetchone():
+            if not db.execute("SELECT uid FROM workspace_info").fetchone():
+                db.execute("INSERT INTO workspace_info VALUES(?)", (uuid.uuid4().hex,))
+            migrate_annual(db)
+            cols = {r[1] for r in db.execute("PRAGMA table_info(visits)")}
+            if "position" not in cols:
+                db.execute("ALTER TABLE visits ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
+            db.execute("UPDATE visits SET position=id WHERE position IS NULL OR position=0")
+            if (
+                space == "demo"
+                and not db.execute("SELECT 1 FROM projects").fetchone()
+                and not db.execute("SELECT 1 FROM recycle").fetchone()
+            ):
                 seed(db, made)
 
 
 def seed(db, made):
     districts = "海淀 朝阳 丰台 昌平 顺义 大兴 房山 通州 密云 怀柔 石景山 延庆".split()
-    terms = "云谷 东升 中关村 金桥 望京 亦庄 北辰 星河 西苑 景山 长阳 枫林 未来科技 绿洲 新源 龙湖".split()
+    terms = (
+        "云谷 东升 中关村 金桥 望京 亦庄 北辰 星河 西苑 景山 长阳 枫林 未来科技 绿洲 新源 龙湖".split()
+    )
     locs = "产业园 物流中心 科技园 商务中心 创新园 工业园 科创大厦 文创园 实验学校 商业广场 智造中心 产业基地".split()
 
     def day(n):
@@ -232,7 +316,7 @@ def seed(db, made):
         )
         addr = f"北京市{districts[j % 12]}区科创路{j % 80 + 1}号"
         db.execute(
-            "INSERT INTO projects(name,type,address,contact,phone,extra) VALUES(?,?,?,?,?,?)",
+            "INSERT INTO projects(id,name,type,address,contact,phone,extra) VALUES((SELECT max(coalesce((SELECT max(id) FROM projects),0),coalesce((SELECT highest FROM reserved_ids WHERE kind='projects'),0))+1),?,?,?,?,?,?)",
             (
                 name,
                 kind,
@@ -276,12 +360,12 @@ def seed(db, made):
     for k, (title, dt, n, m, kind) in enumerate(plans):
         person = ["周晨", "陈明", "李然"][k % 3]
         pid = db.execute(
-            "INSERT INTO plans(title,date,inspector,note) VALUES(?,?,?,?)",
+            "INSERT INTO plans(id,title,date,inspector,note) VALUES((SELECT max(coalesce((SELECT max(id) FROM plans),0),coalesce((SELECT highest FROM reserved_ids WHERE kind='plans'),0))+1),?,?,?,?)",
             (title, day(dt), person, ""),
         ).lastrowid
         pool = rows(
             db,
-            'SELECT * FROM projects WHERE id>? AND (type=? OR ?="全部") ORDER BY id LIMIT ?',
+            "SELECT * FROM projects WHERE id>? AND (type=? OR ?='全部') ORDER BY id LIMIT ?",
             [0, 54, 68, 104, 128, 160][k],
             kind,
             kind,
@@ -297,16 +381,12 @@ def seed(db, made):
                 continue
             for b in range(2 if (k == 0 and j < 16) or (k == 3 and j < 3) else 1):
                 count += 1
-                st = (
-                    "已整改" if count <= 68 else "待复核" if count in (73, 76, 80, 86) else "待整改"
-                )
+                st = "已整改" if count <= 68 else "待复核" if count in (73, 76, 80, 86) else "待整改"
                 text, fix, pic = (
                     pump[(j + b) % 3] if p["type"] == "热泵" else solar[(j + b + 2 * (k != 3)) % 5]
                 )
                 due = day(
-                    dt + 7
-                    if k < 2
-                    else (-2 + j // 2 if k == 2 else (-4 + j + b if k == 3 else 4 + j))
+                    dt + 7 if k < 2 else (-2 + j // 2 if k == 2 else (-4 + j + b if k == 3 else 4 + j))
                 )
                 if due < checked:
                     due = day(-1)
@@ -315,7 +395,7 @@ def seed(db, made):
                 got = day(min(0, dt + 3)) if st != "待整改" else None
                 finished = day(dt + 4) if st == "已整改" else None
                 iid = db.execute(
-                    "INSERT INTO issues(visit,text,due,state,feedback,received,closed,revision) VALUES(?,?,?,?,?,?,?,?)",
+                    "INSERT INTO issues(id,visit,text,due,state,feedback,received,closed,revision) VALUES((SELECT max(coalesce((SELECT max(id) FROM issues),0),coalesce((SELECT highest FROM reserved_ids WHERE kind='issues'),0))+1),?,?,?,?,?,?,?,?)",
                     (vid, text, due, st, fix if got else "", got, finished, int(bool(got))),
                 ).lastrowid
                 for d, stage, rev in [(checked, "整改前", 0), (got, "整改后", 1)]:
@@ -332,3 +412,76 @@ def seed(db, made):
                     )
                 if finished:
                     log(db, iid, "复核通过", "已确认整改完成", finished + " 09:00:00")
+
+
+TABLES = ("projects", "plans", "visits", "issues", "events", "photos", "deliveries")
+
+
+def archive(db, *, projects=(), plans=(), visits=(), issues=(), photos=()):
+    # Called under the same write lock as the removal. Keep files in both stores.
+    payload = {}
+    ids = (projects, plans, visits, issues, issues, photos, issues)
+    for table, keys in zip(TABLES, ids):
+        if not keys:
+            continue
+        col = "issue" if table in ("deliveries", "events") else "id"
+        group = []
+        for offset in range(0, len(keys), 500):
+            batch = keys[offset : offset + 500]
+            group.extend(
+                rows(db, f"SELECT * FROM {table} WHERE {col} IN ({','.join('?' * len(batch))})", *batch)
+            )
+        if group:
+            payload[table] = group
+            if table != "deliveries":
+                high = max(item["id"] for item in group)
+                db.execute(
+                    "INSERT INTO reserved_ids VALUES(?,?) ON CONFLICT(kind) DO UPDATE SET highest=max(highest,excluded.highest)",
+                    (table, high),
+                )
+    if not payload:
+        return
+    for key, label, field in [
+        ("projects", "项目", "name"),
+        ("plans", "计划", "title"),
+        ("issues", "隐患", "text"),
+        ("photos", "整改前照片", "day"),
+    ]:
+        if key in payload:
+            items = payload[key]
+            title = f"{label} · {items[0][field][:55]}" + (
+                f" 等 {len(items)} 条" if len(items) > 1 else ""
+            )
+            break
+    db.execute(
+        "INSERT INTO recycle(title,deleted_at,nphotos,payload) VALUES(?,?,?,?)",
+        (title, stamp(), len(payload.get("photos", [])), json.dumps(payload, ensure_ascii=False)),
+    )
+
+
+def restore_batch(db, space, batch):
+    payload = json.loads(record(db, "recycle", batch)["payload"])
+    try:
+        for table in TABLES:
+            for row in payload.get(table, []):
+                if table == "photos":
+                    read_photo(space, row)
+                    if (
+                        row["revision"] == 0
+                        and db.execute(
+                            "SELECT count(*) FROM photos WHERE issue=? AND revision=0", (row["issue"],)
+                        ).fetchone()[0]
+                        >= 4
+                    ):
+                        fail("整改前照片已有 4 张，请先腾出位置再恢复", 409)
+                fields = [r[1] for r in db.execute(f"PRAGMA table_info({table})") if r[1] in row]
+                db.execute(
+                    f"INSERT INTO {table}({','.join(fields)}) VALUES({','.join('?' * len(fields))})",
+                    [row[k] for k in fields],
+                )
+        db.execute("DELETE FROM recycle WHERE id=?", (batch,))
+    except sqlite3.IntegrityError:
+        fail(
+            "暂时无法恢复。请先恢复所关联的项目、计划或隐患，并检查是否存在同名项目。现有记录未改变。",
+            409,
+        )
