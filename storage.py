@@ -1,5 +1,7 @@
 """Inspection records. Dates and filenames use China Standard Time."""
 
+import threading
+maintenance_lock = threading.RLock()
 import hashlib
 import json
 import os
@@ -15,7 +17,31 @@ from fastapi import HTTPException
 from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parent
-DATA = Path(os.getenv("INSPECT_DATA", ROOT / "data")).resolve()
+import schema_versions
+
+def data_location():
+    if os.getenv("INSPECT_DATA"):
+        return Path(os.environ["INSPECT_DATA"]).resolve()
+    if (ROOT/'desktop_host.py').exists():
+        return Path(os.environ['LOCALAPPDATA']) / ('EnergyDesk-QA-703' if (ROOT/'lab.flag').exists() else '新能源检查工作台') / 'data'
+    pointer=ROOT / "data-location.json"
+    if not pointer.exists():
+        return ROOT / "data"
+    config=json.loads(pointer.read_text("utf8"))
+    dest=Path(config["directory"])
+    for space in ("demo","work"):
+        file=dest/space/"records.db"
+        if not dest.is_absolute() or not file.is_file():
+            raise RuntimeError("已迁移的数据目录不可用，已阻止初始化空库")
+        db=sqlite3.connect(file.as_uri()+"?mode=ro",uri=True)
+        try:
+            if db.execute("SELECT uid FROM workspace_info").fetchone()[0]!=config[space]:
+                raise RuntimeError("数据空间不匹配，请核对数据目录")
+        finally:
+            db.close()
+    return dest.resolve()
+
+DATA = data_location()
 BACKUP = Path(os.getenv("INSPECT_BACKUP", DATA / "照片备份")).resolve()
 if BACKUP == DATA:
     raise RuntimeError("备份目录和数据目录必须不同")
@@ -85,6 +111,15 @@ CREATE TABLE IF NOT EXISTS deliveries(
 
 @contextmanager
 def connect(space, write=False):
+    if write:
+        with maintenance_lock, _connect(space,write) as conn:
+            yield conn
+    else:
+        with _connect(space,write) as conn:
+            yield conn
+
+@contextmanager
+def _connect(space, write=False):
     if space not in ("demo", "work"):
         fail("工作空间不存在", 404)
     db = sqlite3.connect(DATA / space / "records.db", timeout=30)
@@ -93,7 +128,11 @@ def connect(space, write=False):
     made = []
     try:
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        if write:
+            schema_versions.check_version(db)
         yield db, made
+        if write:
+            schema_versions.fill_ids(db)
         db.commit()
     except Exception:
         db.rollback()
@@ -274,6 +313,7 @@ def init():
         # WAL lets page reads continue while photos are being saved; the setting is kept in the file.
         raw = sqlite3.connect(DATA / space / "records.db", timeout=30)
         try:
+            schema_versions.check_version(raw)
             raw.execute("PRAGMA journal_mode=WAL")
         finally:
             raw.close()
@@ -293,6 +333,7 @@ def init():
                 and not db.execute("SELECT 1 FROM recycle").fetchone()
             ):
                 seed(db, made)
+            schema_versions.migrate(db)
 
 
 def seed(db, made):

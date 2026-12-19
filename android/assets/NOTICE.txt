@@ -1,0 +1,1 @@
+ZXing Core 3.5.3 - ZXing authors, https://github.com/zxing/zxing

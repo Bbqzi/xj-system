@@ -1,0 +1,1 @@
+在仓库根目录 runtime 中准备 Python 3.12 x64 嵌入版和依赖。在 windows 下将 WebView2 SDK 解压至 wv，放入官方 WebView2X64.exe 离线安装包。使用安装 Pillow 的 Python 在 windows 依次运行 python pack.py ..、compile.ps1、python remove.py 和 makensis setup.nsi。使用干净构建目录，禁止混入工作数据。

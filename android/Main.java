@@ -13,7 +13,7 @@ import org.json.JSONObject;
 
 public final class Main extends Activity {
  private static final int PICK=11,CAMERA=12,SAVE=13;
- private WebView web;
+ private WebView web; PairUI pair;
  private ValueCallback<Uri[]> chooser;
  private Uri shot;
  private File pending;
@@ -21,7 +21,7 @@ public final class Main extends Activity {
   super.onCreate(state);
   File[] temps=getCacheDir().listFiles();
   if(temps!=null)for(File f:temps)if(f.getName().startsWith("shot-")||f.getName().startsWith("export-"))f.delete();
-  web=new WebView(this);
+  web=new WebView(this);pair=new PairUI(this);web.addJavascriptInterface(pair,"Computer");
   setContentView(web);
   if(Build.VERSION.SDK_INT>=35){
    web.setOnApplyWindowInsetsListener((v,insets)->{
@@ -65,7 +65,7 @@ public final class Main extends Activity {
    web.loadDataWithBaseURL("https://appassets.androidplatform.net/",buf.toString("UTF-8"),"text/html","UTF-8",null);
   }catch(IOException ex){tip("无法打开内置页面，请重新安装");}
  }
- void tip(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
+ @Override protected void onDestroy(){if(pair!=null){pair.generation++;pair.handler.removeCallbacksAndMessages(null);}super.onDestroy();} void tip(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
  @Override public void onBackPressed(){
   web.evaluateJavascript("typeof goBack==='function' && goBack()",r->{if(!"true".equals(r))moveTaskToBack(true);});
  }
@@ -78,7 +78,7 @@ public final class Main extends Activity {
   }catch(Exception e){complete("没有可用的文件保存程序");}
  }
  @Override protected void onActivityResult(int code,int result,Intent data){
-  super.onActivityResult(code,result,data);
+  super.onActivityResult(code,result,data);if(code==71||code==72){pair.result(code,result,data);return;}
   if(code==SAVE){
    if(result!=RESULT_OK||data==null||data.getData()==null){complete("已取消保存，原记录仍保留");return;}
    Uri dest=data.getData();File z=pending;

@@ -32,7 +32,9 @@ def alert(message):
 
 
 def log_path():
-    data = Path(os.getenv("INSPECT_DATA", HERE / "data")).resolve()
+    pointer = HERE / "data-location.json"
+    default = json.loads(pointer.read_text("utf8"))["directory"] if pointer.exists() else HERE / "data"
+    data = Path(os.getenv("INSPECT_DATA", default)).resolve()
     return data / "logs" / "server.log"
 
 
@@ -320,3 +322,4 @@ if __name__ == "__main__":
             )
         sys.exit(1)
     sys.exit(code or 0)
+

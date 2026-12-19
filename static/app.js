@@ -152,7 +152,7 @@ async function request(path, body, method, download = false) {
   let r;
   for (let attempt = 0; ; attempt++) {
     try {
-      r = await fetch(target, {...init,signal:AbortSignal.timeout(download || multipart ? 300000 : 30000)});
+      r = await fetch(target, {...init,signal:AbortSignal.timeout(path.startsWith('/manage/') ? 1800000 : download || multipart ? 300000 : 30000)});
       if (reads && [502,503,504].includes(r.status) && attempt<2) {await sleep(600);continue}
       break;
     } catch {
@@ -675,7 +675,7 @@ function deleteDialog(ids, undo = false) {
 }
 function plans() {
   $('#main').innerHTML =
-    heading('检查计划', '共 ' + D.plans.length + ' 个计划', btn('导出项目文件','exportField','file-down')+btn('手机数据导入','fieldImport','upload')+createPlan()) +
+    heading('检查计划', '共 ' + D.plans.length + ' 个计划', btn('草稿迁移','draftTools','file-down')+btn('导出项目文件','exportField','file-down')+btn('手机数据导入','fieldImport','upload')+createPlan()) +
     `<section class="panel">${toolbar(tabs('status', ['全部', '进行中', '待开始', '已完成', '未完成']), '<span class="spacer"></span>', '<div id="planSelection"></div>', search('search', '搜索计划名称、项目或检查人'))}<div id="list"></div></section>`;
   planList();
   renderPlanSelection();
@@ -1687,7 +1687,7 @@ function account() {
   const m = $('#menu');
   m.innerHTML = `<div class="menu"><div class="menuTitle">切换工作空间</div>
  ${['demo', 'work'].map((k) => btn((k === 'demo' ? '示例空间' : '正式空间') + (k === space ? icon('check', 15) : ''), 'space:' + k, k === 'demo' ? 'flask-conical' : 'briefcase-business', 'menuBtn ' + (k === space ? 'accent' : ''))).join('')}
- <hr>${btn('回收站（'+D.recycled.length+'）','trash','trash-2','menuBtn')}${btn('数据与照片备份', 'backup', 'database-backup', 'menuBtn')}${btn('接口与使用说明', 'settings', 'settings', 'menuBtn')}</div>`;
+ <hr>${btn('备份与恢复','vault','database-backup','menuBtn')}${btn('手机设备连接','devices','settings','menuBtn')}${btn('回收站（'+D.recycled.length+'）','trash','trash-2','menuBtn')}${btn('数据与照片备份', 'backup', 'database-backup', 'menuBtn')}${btn('接口与使用说明', 'settings', 'settings', 'menuBtn')}</div>`;
 }
 function queryDates() {
   return { start: filters.start || '', end: filters.end || '' };
@@ -1716,7 +1716,7 @@ async function act(a) {
       return redraw();
     case 'late':return go('issues',{status:'已逾期'});
     case 'reviewNow':return go('issues',{status:'待复核'});
-    case 'account':
+    case 'vault':return vaultDialog(); case 'devices':return deviceDialog(); case 'account':
       return account();
     case 'space':
       if (space === k) return;
@@ -1800,7 +1800,7 @@ async function act(a) {
       return deletePlanDialog([...planChosen]);
     case 'visit':
       return visit(id);
-    case 'fieldImport': return fieldDialog(); case 'exportField': return exportField(); case 'annual': return batchAnnual();
+    case 'draftTools': return draftTools(); case 'fieldImport': return fieldDialog(); case 'exportField': return exportField(); case 'annual': return batchAnnual();
     case 'parseBatch': return parseBatch();
     case 'addFinding':
       draftChanged();
@@ -2125,4 +2125,5 @@ function fieldDialog(){
  drop.ondragover=e=>e.preventDefault();
  drop.ondrop=e=>{e.preventDefault();choose(e.dataTransfer.files[0])}
 }
+
 

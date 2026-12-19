@@ -109,3 +109,70 @@ function restoreDialog(id){
     return async()=>{await refresh();recycleDialog();toast('已恢复这批记录')};
   },false,recycleDialog);
 }
+
+async function draftTools(){
+ const db=await new Promise((ok,no)=>{
+  const r=indexedDB.open('inspection-local',1);
+  r.onupgradeneeded=()=>r.result.createObjectStore('drafts');
+  r.onsuccess=()=>ok(r.result); r.onerror=()=>no(r.error);
+ });
+ const prefix=D.workspaceId+':visit:';
+ const rows=await new Promise((ok,no)=>{
+  const rows=[],r=db.transaction('drafts').objectStore('drafts').openCursor();
+  r.onerror=()=>no(r.error);
+  r.onsuccess=()=>{const c=r.result;if(!c)return ok(rows);
+   if(c.key.startsWith(prefix))rows.push([c.key,c.value]);c.continue()};
+ });
+ db.close();
+ modal('本机草稿迁移','<p>此浏览器当前空间有 '+rows.length+' 份草稿。导出含未提交的照片，请妥善保管。恢复只新增对应未完成任务的草稿，不覆盖现有草稿。</p>'+
+ '<label>恢复文件 <input style="position:static;opacity:1;height:auto;width:100%" type="file" id="draftBackup" accept=".xjd"></label>',
+ submitBtn('恢复草稿',rows.length?'<button type="button" class="btn" id="saveDrafts">导出全部草稿</button>':''),
+ async()=>{
+  const f=$('#draftBackup').files[0];
+  if(!f)throw Error('请选择 .xjd 草稿文件');
+  const buffer=await f.arrayBuffer(), bytes=new Uint8Array(buffer);
+  const hash=async arr=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',arr))).join(',');
+  if(bytes.length<36||await hash(bytes.subarray(32))!==bytes.subarray(0,32).join(','))throw Error('草稿文件损坏');
+  const end=36+new DataView(buffer).getUint32(32);
+  const data=JSON.parse(new TextDecoder().decode(bytes.subarray(36,end)));
+  if(data.workspace!==D.workspaceId||data.version!==1)throw Error('请核对空间和文件版本');
+  const pending=new Map(D.visits.filter(v=>!v.checked).map(v=>[prefix+v.id+':'+v.project,v]));
+  const insert=[];let pos=end;
+  for(const [key,row] of data.rows){
+   for(const item of row.items){
+    item.files=item.files.map(({size,name,type})=>{
+     if(!Number.isSafeInteger(size)||size<1||size>20971520||pos+size>bytes.length)throw Error('草稿照片异常');
+     const from=pos;pos+=size;return new File([bytes.subarray(from,pos)],name,{type});
+    });
+   }
+   if(pending.has(key)&&!rows.some(r=>r[0]===key))insert.push([key,row]);
+  }
+  if(pos!==bytes.length)throw Error('文件长度异常');
+  if(!insert.length)throw Error('没有可恢复的草稿，已有草稿及已完成任务已跳过');
+  if(!confirm('将恢复 '+insert.length+' 份，跳过 '+(data.rows.length-insert.length)+' 份，确认继续？'))return;
+  const conn=await new Promise((ok,no)=>{const r=indexedDB.open('inspection-local',1);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+  try{await new Promise((ok,no)=>{
+   const tx=conn.transaction('drafts','readwrite');
+   tx.oncomplete=ok;tx.onabort=()=>no(Error('恢复失败，请核对剩余空间和已有草稿'));
+   for(const [key,row] of insert)tx.objectStore('drafts').add(row,key);
+  })}finally{conn.close()}
+  return ()=>toast('已恢复 '+insert.length+' 份草稿');
+ });
+ if(rows.length)$('#saveDrafts').onclick=async()=>{
+  try{
+   if(!crypto.subtle)throw Error('请在电脑本机浏览器操作');
+   const parts=[];
+   const header=new TextEncoder().encode(JSON.stringify({workspace:D.workspaceId,version:1,rows},(key,v)=>{
+    if(!(v instanceof Blob))return v;
+    parts.push(v);return {size:v.size,name:v.name||'photo.jpg',type:v.type};
+   }));
+   const len=new DataView(new ArrayBuffer(4));len.setUint32(0,header.length);
+   const body=new Blob([len,header,...parts]);
+   const sha=await crypto.subtle.digest('SHA-256',await body.arrayBuffer());
+   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([sha,body]));
+   a.download='检查草稿_'+space+'_'+D.today+'.xjd';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  }catch(e){toast('导出失败：'+e.message,true)}
+ };
+}
+
+

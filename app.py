@@ -22,6 +22,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.background import BackgroundTask
 
+import management
+import wireless
 import layout
 import reports
 from storage import (
@@ -93,15 +95,20 @@ async def reminders():
 @asynccontextmanager
 async def lifespan(app):
     init()
+    schedule_task=asyncio.create_task(management.schedule())
     task = asyncio.create_task(reminders())
     try:
         yield
     finally:
         task.cancel()
+        schedule_task.cancel()
+        management.pairing.stop()
 
 
-app = FastAPI(title="新能源检查工作台 API", version="1.2.0-rc1", lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(title="新能源检查工作台 API", version="2.2.0", lifespan=lifespan, docs_url=None, redoc_url=None)
 
+
+app.include_router(management.router)
 
 @app.middleware("http")
 async def protect(req: Request, call_next):
@@ -655,6 +662,10 @@ def feedback(
     files: list[UploadFile] = File(),
 ):
     """finish=true 时在同一次提交里完成复核确认，直接进入已整改。"""
+    with connect(space, True) as (db, made):
+        return apply_feedback(space,iid,note,day,finish,files,db,made)
+
+def apply_feedback(space,iid,note,day,finish,files,db,made):
     checkday(day)
     note = note.strip()
     if not note or not 1 <= len(files) <= 4:
@@ -664,24 +675,23 @@ def feedback(
     except layout.LayoutError as e:
         fail(str(e))
     images = [load_image(file) for file in files]
-    with connect(space, True) as (db, made):
-        i = record(db, "issues", iid)
-        if i["state"] != "待整改":
-            fail("记录状态已更新，请刷新", 409)
-        v = record(db, "visits", i["visit"])
-        if not v["checked"] <= day <= today():
-            fail("反馈日期应在检查日至今天之间")
-        p = record(db, "projects", v["project"])
-        for content, suffix in images:
-            write_photo(db, space, made, p, iid, "整改后", day, i["revision"] + 1, content, suffix)
-        db.execute(
-            "UPDATE issues SET state='待复核',feedback=?,received=?,revision=revision+1 WHERE id=?",
-            (note.strip(), day, iid),
-        )
-        log(db, iid, "提交整改反馈", note.strip())
-        if finish:
-            db.execute("UPDATE issues SET state='已整改',closed=? WHERE id=?", (today(), iid))
-            log(db, iid, "复核通过", "提交反馈时已核对照片和说明，确认整改完成")
+    i = record(db, "issues", iid)
+    if i["state"] != "待整改":
+        fail("记录状态已更新，请刷新", 409)
+    v = record(db, "visits", i["visit"])
+    if not v["checked"] <= day <= today():
+        fail("反馈日期应在检查日至今天之间")
+    p = record(db, "projects", v["project"])
+    for content, suffix in images:
+        write_photo(db, space, made, p, iid, "整改后", day, i["revision"] + 1, content, suffix)
+    db.execute(
+        "UPDATE issues SET state='待复核',feedback=?,received=?,revision=revision+1 WHERE id=?",
+        (note.strip(), day, iid),
+    )
+    log(db, iid, "提交整改反馈", note.strip())
+    if finish:
+        db.execute("UPDATE issues SET state='已整改',closed=? WHERE id=?", (today(), iid))
+        log(db, iid, "复核通过", "提交反馈时已核对照片和说明，确认整改完成")
     return {"ok": True, "state": "已整改" if finish else "待复核"}
 
 

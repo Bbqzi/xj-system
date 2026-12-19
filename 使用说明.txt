@@ -1,3 +1,5 @@
+【已迁移】本机数据位置已变更，备份恢复前请先阅读《第二阶段数据管理说明.md》。旧 data 目录仅作迁移前留存。
+
 新能源检查工作台　|　项目检查与整改管理
 适用于 64 位 Windows 10、Windows 11
 
@@ -52,3 +54,4 @@
 
 外部系统可调用 REST API。可选 HTTPS Webhook 用于推送正式空间内的到期清单。默认未启用，详见“接口说明.md”。这是单实例应用，常驻运行才会执行推送。
 源代码版使用 Python 3.12，安装 requirements.txt 后运行 python start.py。python start.py --verify 可校验备份。开发测试可另装 httpx 并运行 python test_workflow.py，测试仅使用独立临时目录；版式规则可用 python test_photo_table.py 单独自测（同样不读写正式数据）。
+

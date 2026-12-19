@@ -18,3 +18,15 @@ android/classes/
 android/*.jar
 android/resources.zip
 *.log
+
+*.pem
+*.key
+*.pfx
+*.sqlite*
+data-location.json
+devices.json
+windows/payload/
+windows/wv/
+windows/*.exe
+windows/remove.nsh
+android/*.idsig
