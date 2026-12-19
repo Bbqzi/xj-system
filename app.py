@@ -427,7 +427,7 @@ def preview_import(space: Space, file: UploadFile):
 class Plan(Model):
     title: str = Field(min_length=1, max_length=150)
     date: str
-    inspector: str = Field(min_length=1, max_length=60)
+    inspector: str = Field(default="", max_length=60)
     note: str = ""
     projects: list[int] = Field(min_length=1, max_length=5000)
 
@@ -581,7 +581,7 @@ class Finding(Model):
 
 class Check(Model):
     checked: str
-    inspector: str = Field(min_length=1, max_length=60)
+    inspector: str = Field(default="", max_length=60)
     training: str = ""
     duty: str = ""
     note: str = ""

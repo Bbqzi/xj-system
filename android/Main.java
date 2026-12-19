@@ -13,7 +13,7 @@ import org.json.JSONObject;
 
 public final class Main extends Activity {
  private static final int PICK=11,CAMERA=12,SAVE=13;
- private WebView web; PairUI pair;
+ WebView web; PairUI pair;
  private ValueCallback<Uri[]> chooser;
  private Uri shot;
  private File pending;
@@ -22,13 +22,19 @@ public final class Main extends Activity {
   File[] temps=getCacheDir().listFiles();
   if(temps!=null)for(File f:temps)if(f.getName().startsWith("shot-")||f.getName().startsWith("export-"))f.delete();
   web=new WebView(this);pair=new PairUI(this);web.addJavascriptInterface(pair,"Computer");
-  setContentView(web);
+  android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
+  frame.setBackgroundColor(0xff10566a);
+  frame.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));
+  setContentView(frame);
   if(Build.VERSION.SDK_INT>=35){
-   web.setOnApplyWindowInsetsListener((v,insets)->{
+   getWindow().setDecorFitsSystemWindows(false);
+   frame.setOnApplyWindowInsetsListener((v,insets)->{
     android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
-    v.setPadding(i.left,i.top,i.right,i.bottom);return WindowInsets.CONSUMED;
+    android.graphics.Insets safe=insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+    v.setPadding(Math.max(i.left,safe.left),Math.max(i.top,safe.top),Math.max(i.right,safe.right),Math.max(i.bottom,safe.bottom));return WindowInsets.CONSUMED;
    });
   }
+  frame.requestApplyInsets();
   WebSettings s=web.getSettings();
   s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
   s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setBlockNetworkLoads(true);
@@ -40,6 +46,7 @@ public final class Main extends Activity {
     if(chooser!=null)chooser.onReceiveValue(null);chooser=cb;
     try{
      if(params.isCaptureEnabled()){
+      if(checkSelfPermission("android.permission.CAMERA")!=0){requestPermissions(new String[]{"android.permission.CAMERA"},90);chooser=null;cb.onReceiveValue(null);tip("授权后请再次点击拍照");return true;}
       String name="shot-"+UUID.randomUUID()+".jpg";
       shot=Uri.parse("content://cn.xny.fielddesk.photos/"+name);
       Intent intent=new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
@@ -52,7 +59,12 @@ public final class Main extends Activity {
       Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
       intent.setType(images?"image/*":"*/*");
       intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,images);
-      startActivityForResult(intent,PICK);
+      if(images){
+       Intent photos=new Intent(android.os.Build.VERSION.SDK_INT>=33?"android.provider.action.PICK_IMAGES":Intent.ACTION_GET_CONTENT).setType("image/*");
+       photos.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+       if(android.os.Build.VERSION.SDK_INT>=33)photos.putExtra("android.provider.extra.PICK_IMAGES_MAX",Math.min(50,MediaStore.getPickImagesMaxLimit()));
+       try{startActivityForResult(photos,PICK);}catch(Exception e){startActivityForResult(intent,PICK);}
+      }else startActivityForResult(intent,PICK);
      }
     }catch(Exception ex){chooser=null;cb.onReceiveValue(null);tip("设备没有可用的相机或文件选择器，请从相册选择");}
     return true;
@@ -65,7 +77,14 @@ public final class Main extends Activity {
    web.loadDataWithBaseURL("https://appassets.androidplatform.net/",buf.toString("UTF-8"),"text/html","UTF-8",null);
   }catch(IOException ex){tip("无法打开内置页面，请重新安装");}
  }
- @Override protected void onDestroy(){if(pair!=null){pair.generation++;pair.handler.removeCallbacksAndMessages(null);}super.onDestroy();} void tip(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
+ @Override protected void onDestroy(){if(pair!=null){pair.generation++;pair.handler.removeCallbacksAndMessages(null);}super.onDestroy();} @Override public void onRequestPermissionsResult(int code,String[] p,int[] r){
+ super.onRequestPermissionsResult(code,p,r);
+ if(code==89&&r.length>0&&r[0]==0)pair.scan();
+ else if(r.length==0||r[0]!=0)tip("未获得相机权限，可从相册选择或在系统设置中授权");
+ }
+ @Override protected void onPause(){pair.active=false;if(pair.preview!=null)pair.preview.dismiss();super.onPause();}
+ @Override protected void onResume(){super.onResume();pair.active=true;pair.tick();}
+ void tip(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
  @Override public void onBackPressed(){
   web.evaluateJavascript("typeof goBack==='function' && goBack()",r->{if(!"true".equals(r))moveTaskToBack(true);});
  }

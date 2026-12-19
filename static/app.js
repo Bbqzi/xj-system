@@ -226,11 +226,27 @@ async function saveFile(type, args = {}) {
   await request('/export/' + type + '?' + params, undefined, 'GET', true);
   toast('文件已生成，请查看浏览器下载记录');
 }
-async function refresh(targetSpace=space) {
-  const seq=++refreshSequence;
+let lastLedger='',ledgerPending=false;
+function ledgerVisible(){
+ return D&&!document.hidden&&!busy&&!reconnectTimer&&!document.querySelector('#dialog')&&
+ ['projects','home'].includes(currentPage())&&!document.activeElement?.matches('input,textarea,select,[contenteditable=true]');
+}
+async function pollLedger(){
+ if(ledgerPending||!ledgerVisible())return;
+ ledgerPending=true;
+ try{await refresh(space,true)}catch(e){console.warn('台账更新暂时不可用')}finally{ledgerPending=false}
+}
+setInterval(pollLedger,5000);
+window.addEventListener('focus',pollLedger);
+document.addEventListener('visibilitychange',pollLedger);
+async function refresh(targetSpace=space,background=false) {
+  const seq=background?refreshSequence:++refreshSequence;
   const d = await request('/api/'+targetSpace+'/state');
   if(seq!==refreshSequence)return;
   if(!Array.isArray(d.projects))throw Error('服务返回异常，请检查启动版本');
+  const fingerprint=JSON.stringify([targetSpace,d.today,d.projects,d.visits,d.issues,d.plans,d.photos,d.events]);
+  if(background&&(!ledgerVisible()||space!==targetSpace||lastLedger===fingerprint))return;
+  lastLedger=fingerprint;
   if(space!==targetSpace){
     space=targetSpace;
     localStorage.inspectSpace=space;
@@ -512,7 +528,7 @@ function projects() {
     heading(
       '项目台账',
       '共 ' + D.projects.length + ' 个项目',
-      btn('下载模板', 'template', 'file-down') +
+      btn('刷新台账','reloadledger','refresh-cw') + btn('下载模板', 'template', 'file-down') +
         btn('导入台账', 'import', 'upload') +
         btn('新建项目', 'newproj', 'plus', 'btn primary'),
     ) +
@@ -1908,6 +1924,7 @@ async function act(a) {
       return;
     case 'import':
       return importDialog();
+    case 'reloadledger': await refresh();toast('台账已刷新，共 '+D.projects.length+' 个项目');return;
     case 'template':
       return saveFile('template');
     case 'album':

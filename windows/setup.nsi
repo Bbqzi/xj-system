@@ -4,16 +4,16 @@
 !include "FileFunc.nsh"
 !include "x64.nsh"
 Name "新能源检查工作台"
-OutFile "EnergyDesk_Setup_2.2.0.exe"
+OutFile "EnergyDesk_Setup_2.4.1.exe"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\EnergyDesk"
 Icon "energy.ico"
 UninstallIcon "energy.ico"
 SetCompressor zlib
-VIProductVersion "2.2.0.0"
+VIProductVersion "2.4.1.0"
 VIAddVersionKey "ProductName" "新能源检查工作台"
 VIAddVersionKey "FileDescription" "新能源检查工作台安装程序"
-VIAddVersionKey "FileVersion" "2.2.0"
+VIAddVersionKey "FileVersion" "2.4.1"
 VIAddVersionKey "LegalCopyright" "新能源检查工作台"
 Var Lab
 Var Label
@@ -109,7 +109,7 @@ Section
  CreateShortcut "$DESKTOP\$Label.lnk" "$INSTDIR\app\EnergyDesk.exe"
  CreateShortcut "$SMPROGRAMS\$Label.lnk" "$INSTDIR\app\EnergyDesk.exe"
  WriteRegStr HKCU "$Reg" "DisplayName" "$Label"
- WriteRegStr HKCU "$Reg" "DisplayVersion" "2.2.0"
+ WriteRegStr HKCU "$Reg" "DisplayVersion" "2.4.1"
  WriteRegStr HKCU "$Reg" "DisplayIcon" "$INSTDIR\app\EnergyDesk.exe"
  WriteRegStr HKCU "$Reg" "UninstallString" '"$INSTDIR\Uninstall.exe"'
  WriteRegStr HKCU "$Reg" "InstallLocation" "$INSTDIR"

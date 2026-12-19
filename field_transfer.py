@@ -36,7 +36,7 @@ def require(condition, message='压缩包数据或关联不完整'):
 def parse_package(manifest, projects, visits, issues, workspace, read_image, filenames):
     m=manifest
     require(m['version']==1,'不支持的数据包版本')
-    require(m['workspace']==workspace,'项目库不同，请切换到原空间后导入，不能按名称合并')
+    require(m.get('workspace')==workspace or (not m.get('workspace') and projects and all(p['id']<0 and p.get('mobile') for p in projects)),'项目库不同，请切换到原空间后导入，不能按名称合并')
     names={p['id']:p['name'] for p in projects}
     require(len(names)==len(projects) and all(type(k) is int and isinstance(v,str) for k,v in names.items()))
     photos=m['attachments']
@@ -82,8 +82,36 @@ def transfer(space,file,commit,mapping,skip,check_model,validate):
         with zipfile.ZipFile(file.file) as z, connect(space,commit) as (db,made):
             workspace=db.execute('SELECT uid FROM workspace_info').fetchone()[0]
             visits,groups,names,photos=parse(z,workspace)
-            return apply_package(space,db,made,commit,targets,excluded,check_model,validate,
-                                 visits,groups,names,photos,z.read)
+            import app
+            mobile={p['id']:p for p in json.loads(z.read('projects.json')) if p['id']<0 and p.get('mobile')}
+            new=set()
+            conflicts=set()
+            for temp,p in mobile.items():
+                rows=[v for v in visits if v['project']==temp]
+                if not rows:continue
+                key=str(UUID(p['mobile']))
+                existing=next((pid for pid,extra in db.execute('select id,extra from projects') if json.loads(extra or '{}').get('现场编号')==key),None)
+                if existing is None:
+                    obj=app.Project(**{k:p[k] for k in ('name','type','address','contact','phone','target','year')},extra={'现场编号':key,'备注':str(p['note'])})
+                    vals=app.values(obj)
+                    if db.execute('select 1 from projects where name=?',(obj.name,)).fetchone():
+                        conflicts.update(v['id'] for v in rows)
+                        require(not commit or all(v['id'] in excluded for v in rows),'同名项目未合并，请改名后重试')
+                        continue
+                    new.update(v['id'] for v in rows)
+                    if not commit or all(v['id'] in excluded for v in rows):continue
+                    existing=db.execute("INSERT INTO projects(id,name,type,address,contact,phone,extra) VALUES((SELECT max(coalesce((SELECT max(id) FROM projects),0),coalesce((SELECT highest FROM reserved_ids WHERE kind='projects'),0))+1),?,?,?,?,?,?)",vals).lastrowid
+                    if obj.target is not None:
+                        require(len(obj.year)==4 and obj.year.isdigit())
+                        db.execute('update projects set annual=? where id=?',(json.dumps({obj.year:obj.target}),existing))
+                names[existing]=p['name']
+                for v in rows:v['project']=existing
+            result=apply_package(space,db,made,commit,targets,excluded,check_model,validate,
+                                 visits,groups,names,photos,z.read,new)
+            for row in result['rows']:
+                if row['id'] in conflicts:row['status']='同名项目，未合并'
+                if row['id'] in new:row['name']='本次数据包含手机端新增项目。'+row['name']
+            return result
     except (zlib.error,KeyError,ValueError,TypeError,AttributeError,zipfile.BadZipFile,RuntimeError,OverflowError,EOFError):
         fail('数据包损坏、格式不符合或引用缺失，整批未导入')
 
@@ -91,7 +119,7 @@ def transfer(space,file,commit,mapping,skip,check_model,validate):
 
 
 def apply_package(space,db,made,commit,targets,excluded,check_model,validate,
-                  visits,groups,names,photos,read_image):
+                  visits,groups,names,photos,read_image,new=()):
     """Shared transactional importer for validated v1 packages."""
     result=dict(rows=[],added=0,issues=0,photos=0,duplicates=0,skipped=0)
     for v in visits:
@@ -104,6 +132,7 @@ def apply_package(space,db,made,commit,targets,excluded,check_model,validate,
         old=db.execute('SELECT * FROM field_ids WHERE uid=?',(uid,)).fetchone()
         pid=v['project']
         project=db.execute('SELECT * FROM projects WHERE id=?',(pid,)).fetchone()
+        if not commit and uid in new:project={'name':names[pid]}
         if not project and uid in targets:
             pid=int(targets[uid])
             project=record(db,'projects',pid)

@@ -174,8 +174,8 @@
     #flash:empty {
       display: none;
     }
-  button {scroll-margin-bottom:100px} #fixPhotos {max-width:100%}</style>
-  <header><strong>新能源检查工作台</strong><span id="net"></span></header>
+  button {scroll-margin-bottom:100px} #fixPhotos {max-width:100%}#net{font-size:13px;padding:6px 9px;background:#526373;border-radius:16px;color:white;max-width:48%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#net[data-state="ok"]{background:#087252}#net[data-state="lost"]{background:#b63131}#net[data-state="wait"]{background:#ffd166;color:#432c00}#net[data-state="sync"]{background:#155fc4}</style>
+  <header><strong>新能源检查工作台</strong><span id="net" role="button"></span></header>
   <main>
     <small id="message"></small>
     <div id="view">正在读取本地数据…</div>
@@ -271,13 +271,13 @@ function showProjects() {
       .map(
         (p) =>
           '<section><h3>' +
-          esc(p.name) +
+          esc(p.name) + (p.mobile?' · 待同步':'') +
           '</h3><p>' +
           esc([p.type, p.address, p.contact, p.phone].filter(Boolean).join(' · ')) +
           '</p><small>' +
           stats(p) +
           '</small>' +
-          button('开始检查', 'start:' + p.id) +
+          (p.mobile?button('编辑待同步项目','modify:'+p.mobile):'')+button('开始检查', 'start:' + p.id) +
           '</section>',
       )
       .join('') || '<p>没有符合条件的项目。请在「我的」更新台账。</p>';
@@ -318,7 +318,7 @@ function screen(n) {
       (!ps.length ? button('首次使用 · 导入电脑项目文件', 'nav:3','main wide') : '');
   if (n === 1) {
     view.innerHTML =
-      '<h2>项目台账</h2><input id="search" placeholder="搜索项目名称"><select id="type"><option value="">全部类型</option>' +
+      '<h2>项目台账</h2>'+button('＋ 新建项目','create')+'<input id="search" placeholder="搜索项目名称"><select id="type"><option value="">全部类型</option>' +
       [...new Set(ps.map((p) => p.type))].map((t) => '<option>' + esc(t) + '</option>').join('') +
       '</select><div id="list"></div>';
     $('#search').oninput = $('#type').onchange = showProjects;
@@ -347,7 +347,7 @@ function screen(n) {
         .join('');
   if (n === 3)
     view.innerHTML =
-      '<section><h2>电脑连接</h2><p>在同一局域网内扫码配对，授权后可验证连接。请先在电脑开启同步。</p><button type="button" id="connectComputer">扫码连接电脑</button>' + syncPanel() + '</section><section><h2>项目文件</h2><p>在电脑「检查计划」导出项目文件，传到手机后选择 JSON 文件。导入新台账不会删除本地检查。</p><small>' +
+      '<section><h2>电脑连接</h2><p>最近成功通信 · '+esc(localStorage.lastSync||'暂无')+'</p><p>在同一局域网内扫码配对，授权后可验证连接。请先在电脑开启同步。</p><button type="button" id="connectComputer">扫码连接电脑</button>' + syncPanel() + '</section><section><h2>项目文件</h2><p>在电脑「检查计划」导出项目文件，传到手机后选择 JSON 文件。导入新台账不会删除本地检查。</p><small>' +
       ps.length +
       ' 个项目 · ' +
       esc(base.space || '未连接') +
@@ -369,6 +369,27 @@ function screen(n) {
       '<h3>导出历史（最近在前）</h3>' +
       historyLog.map((h) => '<p>' + esc(h.time) + ' · ' + h.count + ' 条</p>').join('') +
       '</section>';
+}
+let libraries=[];
+const libName=b=>(b.space==='demo'?'演示库':'正式库')+' · '+String(b.workspace).slice(0,8);
+async function switchLibrary(next,offline){
+ if(edit)throw Error('请先保存并退出检查');
+ const key=next.workspace;
+ if(!key||key===base.workspace)return;
+ const saved=await read('meta','library:'+key);
+ if(offline&&!saved)throw Error('未找到本地项目库');
+ const before=libName(base),after=libName(next);
+ if(!confirm('当前手机：'+before+'（'+records.length+' 条检查、'+outbox.length+' 条待发反馈）\n'+(offline?'切回本地：':'电脑提供：')+after+'\n原库检查、照片和反馈会保留在手机，可在「我的」切回。确认切换？点击「立即同步」可将手机新项目和关联检查转入电脑库。'))throw Error('已保留当前项目库');
+ const oldRecords=await read('records');
+ const snapshot={base,records:oldRecords,outbox,historyLog};
+ const incoming=offline?saved.base:{...next,projects:[...(saved?.base.projects||[]).filter(p=>p.mobile),...next.projects]};
+ const rows=saved?.records||[],pending=saved?.outbox||[],log=saved?.historyLog||[];
+ const list=[{workspace:base.workspace,space:base.space,count:oldRecords.length},...libraries.filter(x=>x.workspace!==key&&x.workspace!==base.workspace)];
+ await write(['meta','library:'+base.workspace,snapshot],['meta','library:'+key],['meta','libraries',list],
+  ['meta','base',incoming],['meta','outbox',pending],['meta','exports',log],
+  ...oldRecords.map(r=>['records',r.id]),...rows.map(r=>['records',r.id,r]));
+ base=incoming;records=rows;outbox=pending;historyLog=log;libraries=list;
+ screen(3);tell('已切换到'+libName(base));
 }
 async function update(b) {
   if (
@@ -392,12 +413,12 @@ async function update(b) {
     (b.counted && !Array.isArray(b.counted))
   )
     throw Error('无效空间');
-  if (
-    base.workspace &&
-    base.workspace !== b.workspace &&
-    (records.length || (await read("meta","outbox"))?.length || !confirm('切换项目库并更新台账？'))
-  )
-    throw Error('项目库不同，为保护本地检查，请使用原项目库');
+  if(base.workspace && base.workspace!==b.workspace){
+    await switchLibrary(b,false);
+    return;
+  }
+  if(!base.workspace&&base.projects.some(p=>p.mobile)&&!confirm('将离线项目绑定至'+(b.space==='work'?'正式库':'演示库')+'？'))throw Error('已取消');
+  b.projects=[...base.projects.filter(p=>p.mobile),...b.projects];
   await write(['meta', 'base', b]);
   base = b;
   msg.textContent = '台账已更新 · ' + b.projects.length + ' 个项目';
@@ -412,6 +433,7 @@ async function init() {
     r.onsuccess = () => ok(r.result);
     r.onerror = () => no(r.error);
   });
+  libraries=await read('meta','libraries')||[];
   base = (await read('meta', 'base')) || base;
   outbox = await read('meta','outbox') || [];
   records = await read('records');
@@ -459,7 +481,7 @@ function form() {
     (locked ? '已提交 · ' + esc(r.submitted) : '本地草稿 · 输入自动保存') +
     '</small>' +
     field('检查日期', 'checked', r.checked, 'date') +
-    field('检查人', 'inspector', r.inspector) +
+    field('检查人（选填）', 'inspector', r.inspector) +
     field('安全生产教育培训', 'training', r.training, 'choice') +
     field('现场制度与执行情况', 'duty', r.duty, 'choice') +
     '</section><section><h3>整改问题 · ' +
@@ -523,7 +545,61 @@ view.oninput = (e) => {
   (index === '' ? edit : edit.issues[+index])[key] = e.target.value;
   persist();
 };
+
+async function sendProjects(b){
+ if(base.workspace&&base.workspace!==b.workspace)throw Error('请连接原项目库');
+ if(!base.workspace){
+  
+  await update(b);
+ }
+ for(const p of base.projects.filter(p=>p.mobile)){
+  if(!LocalZip.begin())throw Error('无法打包项目');
+  let reply;
+  try{
+   put('manifest.json',new TextEncoder().encode(JSON.stringify({uid:p.mobile,workspace:b.workspace,data:p})));
+   reply=await exchange('project');
+  }finally{LocalZip.abort()}
+  if(reply.conflict){
+   const name=prompt('电脑已有同名项目，请改名后重新上传。取消会保留原项目。',p.name);
+   if(name?.trim()&&name.trim().length<=300){
+    p.name=name.trim();await write(['meta','base',base]);
+   }
+   throw Error('同名项目未合并，请核对后重试');
+  }
+  if(reply.uid!==p.mobile||!(reply.pid>0))throw Error('项目未确认');
+  const q={...p,id:reply.pid,name:reply.name};delete q.mobile;
+  const next={...base,projects:[q,...base.projects.filter(x=>x.id!==p.id&&x.id!==q.id)]};
+  const changed=records.filter(r=>r.project.id===p.id);
+  await write(['meta','base',next],...changed.map(r=>['records',r.id,{...r,project:q}]));
+  base=next;changed.forEach(r=>r.project=q);
+ }
+}
 async function action(a) {
+ if(a.startsWith('modify:')){
+  const p=base.projects.find(x=>x.mobile===a.slice(7));
+  if(!p)throw Error('项目状态已变化，请重新打开');
+  await action('create');view.querySelector('h2').textContent='编辑待同步项目';
+  [p.name,p.type,p.address,p.contact,p.phone,p.target,p.note].forEach((v,i)=>$('#pr'+i).value=v??'');
+  view.querySelector('[data-a="saveProject"]').dataset.a='saveProject:'+p.mobile;return
+ }
+ if(a==='create'){
+  view.innerHTML='<section><h2>新建项目</h2>'+['项目名称','项目类型（可自定义）','项目地址','联系人','联系电话','本年度计划检查次数','项目备注'].map((t,i)=>'<label>'+t+'<input id="pr'+i+'" maxlength="300" '+(i===1?'list="kinds"':i===5?'type="number" min="0"':'')+'></label>').join('')+'<datalist id="kinds">'+[...new Set(['光伏','风电','储能',...base.projects.map(p=>p.type)])].map(t=>'<option value="'+esc(t)+'"></option>').join('')+'</datalist>'+button('保存到手机','saveProject')+button('取消','nav:1')+'</section>';scrollTo(0,0);return
+ }
+ if(a==='saveProject'||a.startsWith('saveProject:')){
+  const old=a==='saveProject'?null:base.projects.find(p=>p.mobile===a.split(':')[1]);
+  if(!old&&a!=='saveProject')throw Error('请重新打开项目');
+  const [name,type,address,contact,phone,num,note]=Array.from({length:7},(_,i)=>$('#pr'+i).value.trim());
+  if(!name||!type||['全部项目','全部类型','总计','自定义'].includes(type))throw Error('请填写名称和具体类型');
+  if(base.projects.some(p=>p!==old&&p.name===name))throw Error('已有同名项目，请核对或改名');
+  if(num&&(!Number.isInteger(+num)||+num<0||+num>2147483647))throw Error('计划次数应为非负整数');
+  const p={name,type,address,contact,phone,note,year:year(),target:num?+num:null,annual:num?{[year()]:+num}:{},completed:{},mobile:id(),id:-Date.now()};
+  if(old){p.mobile=old.mobile;p.id=old.id}
+  const next={...base,projects:[p,...base.projects.filter(x=>x!==old)]};
+  const related=old?records.filter(r=>r.project.id===old.id):[];
+  await write(['meta','base',next],...related.map(r=>['records',r.id,{...r,project:p}]));
+  related.forEach(r=>r.project=p);base=next;screen(1);tell('已保存，可开始检查。在「我的」点击立即同步。');return
+ }
+
   if(a.startsWith('wifi:'))return wifi(a.slice(5));
   const [op, k, h] = a.split(':');
   if (op === 'nav') {
@@ -603,8 +679,8 @@ async function action(a) {
     return;
   }
   if (op === 'submit') {
-    if (!r.checked || r.checked > day() || !r.inspector.trim() || r.inspector.trim().length > 60)
-      throw Error('请检查日期及检查人（1–60 字）');
+    if (!r.checked || r.checked > day() || r.inspector.trim().length > 60)
+      throw Error('请检查日期及检查人（最多 60 字）');
     if (r.raw.trim()) throw Error('请先解析批量文本');
     const bad = r.issues.findIndex(
       (i) => !i.text.trim() || i.text.length > 2000 || !i.due || i.due < r.checked,
@@ -670,11 +746,22 @@ async function files(el) {
 let outbox=[];
 function syncPanel(){
  const n=records.filter(r=>r.submitted&&!acknowledged(r)).length;
- return button('下载项目与整改进度','wifi:pull')+button('上传检查与照片 · '+n,'wifi:upload')+
+ return (base.workspace?'<p>当前项目库 · '+esc(libName(base))+'</p>':'')+
+ libraries.map((x,i)=>button('切回 '+libName(x)+'（'+x.count+' 条检查）','wifi:library:'+i)).join('')+
+ button('下载项目与整改进度','wifi:pull')+button('立即同步 · 手机新项目、检查与照片','wifi:upload','main wide')+'<p>当前待上传 '+base.projects.filter(p=>p.mobile).length+' 个新项目、'+n+' 条检查。同步时也会查找其他库的手机新项目。</p>'+
  button('整改跟踪 · '+(base.rectifications||[]).length+' 条','wifi:list')+
  '<p>未确认反馈 '+outbox.length+' 条 · 仅上传已提交检查，草稿留在手机。</p>';
 }
+function connection(text){
+ const n=$('#net');n.textContent=text;n.dataset.state=text.startsWith('已连接')?'ok':text.includes('中断')?'lost':text.includes('正在连接')?'wait':text.includes('正在同步')?'sync':'off';
+}
+let exchanging=false;
 async function exchange(kind){
+ exchanging=true;connection('正在同步…');
+ try{const r=await exchangeRaw(kind);localStorage.lastSync=new Date().toLocaleString();connection('已连接');return r}
+ catch(e){connection('同步中断');throw e}finally{exchanging=false}
+}
+async function exchangeRaw(kind){
  if(!LocalZip.sync(kind))throw Error('同步未启动，请稍后重试');
  let text='';
  for(;;){
@@ -684,7 +771,7 @@ async function exchange(kind){
   text+=part.slice(1);
   if(part[0]==='=')break;
  }
- const errors={'!401':'授权失效，请重新配对','!403':'请电脑端在已授权设备中开启同步','!404':'请更新电脑端至 2.2 并核对数据','!409':'电脑已更新此问题，请下载后核对，原反馈已保留','!413':'数据包过大','!pair':'请先扫码连接电脑','!tls':'证书验证失败，请重新扫码','!400':'数据冲突或校验失败，请核对项目库、回收站、日期和照片','!429':'电脑正忙，请稍后重试'};
+ const errors={'!401':'授权失效，请重新配对','!403':'请电脑端在已授权设备中开启同步','!404':'请更新电脑端至 2.4 并核对数据','!409':'电脑已更新此问题，请下载后核对，原反馈已保留','!413':'数据包过大','!pair':'请先扫码连接电脑','!tls':'证书验证失败，请重新扫码','!400':'数据冲突或校验失败，请核对项目库、回收站、日期和照片','!429':'电脑正忙，请稍后重试'};
  if(text.startsWith('!'))throw Error(errors[text]||'未得到确认，请检查连接后重试，手机记录已保留');
  return JSON.parse(text);
 }
@@ -727,19 +814,51 @@ async function removePending(d){
  const rest=outbox.filter(x=>x.id!==d.id);
  await write(['meta','outbox',rest]);outbox=rest;
 }
+async function importPhoneProjects(){
+ for(const info of [...libraries]){
+  const key='library:'+info.workspace;
+  const snap=await read('meta',key);
+  if(!snap)continue;
+  const items=snap.base.projects.filter(x=>x.mobile&&x.id<0);
+  if(!items.length)continue;
+  const selected=items.filter(p=>confirm('手机新项目「'+p.name+'」位于'+libName(info)+'。将它和关联检查、草稿、照片转入'+libName(base)+'并同步？取消则留在原处。'));
+  if(!selected.length)continue;
+  const refs=new Map(),used=new Set(base.projects.map(p=>p.id));
+  for(const p of selected){
+   if(base.projects.some(x=>x.mobile===p.mobile))throw Error('发现重复的现场编号，请先核对项目');
+   const q={...p};while(used.has(q.id))q.id--;used.add(q.id);refs.set(p.id,q);
+  }
+  const moved=snap.records.filter(r=>refs.has(r.project.id)).map(r=>({...r,project:refs.get(r.project.id)}));
+  if(moved.some(r=>records.some(x=>x.id===r.id)))throw Error('存在相同检查编号，已保留原记录');
+  snap.records=snap.records.filter(r=>!refs.has(r.project.id));
+  snap.base.projects=snap.base.projects.filter(p=>!refs.has(p.id));
+  const list=libraries.map(x=>x===info?{...x,count:snap.records.length}:x);
+  const next={...base,projects:[...refs.values(),...base.projects]};
+  await write(['meta',key,snap],['meta','libraries',list],['meta','base',next],...moved.map(r=>['records',r.id,r]));
+  libraries=list;base=next;records.push(...moved);
+ }
+}
 async function wifi(key){
  const [op,k]=key.split(':'),i=base.rectifications?.[k];
+ if(op==='library')return switchLibrary(libraries[k],true);
  if(op==='list')return rectList();
  if(op==='pull'){
-  tell('正在下载…');const b=await pull();
+  const tracking=!!view.querySelector('[data-a="wifi:pull"]')&&view.textContent.includes('返回我的');tell('正在下载…');const b=await pull();if(tracking)rectList();
   return tell('已下载 '+b.projects.length+' 个项目、'+b.rectifications.length+' 条整改问题');
  }
  if(op==='upload'){
-  const rows=records.filter(r=>r.submitted&&!acknowledged(r));
-  if(!rows.length)return tell('没有待确认的检查');
-  if(!confirm('上传 '+rows.length+' 条检查及关联照片到已授权电脑？'))return;
+  tell('正在核对电脑台账…');
   const b=await exchange('catalog');
-  if(b.workspace!==base.workspace)throw Error('电脑项目库不一致，上传已取消');
+  if(!b.workspace||!['demo','work'].includes(b.space)||!Array.isArray(b.projects))throw Error('电脑台账格式错误');
+  await update(b);
+  await importPhoneProjects();
+  screen(3);
+  const rows=records.filter(r=>r.submitted&&!acknowledged(r));
+  const projects=base.projects.filter(p=>p.mobile);
+  if(!rows.length&&!projects.length)return tell('台账已刷新，没有待上传的项目或检查');
+  if(!confirm('同步到电脑'+libName(b)+'\n新项目 '+projects.length+' 个：'+projects.map(p=>p.name).join('、').slice(0,300)+'\n已提交检查 '+rows.length+' 条及关联照片。草稿保留在手机。'))return;
+  try{await sendProjects(b)}finally{screen(3)}
+  if(b.workspace!==base.workspace)throw Error('电脑项目库已切换，请重新同步');
   let count=0,failed=[];
   for(const r of rows){
    tell('正在上传 '+(count+failed.length+1)+' / '+rows.length);
@@ -752,7 +871,7 @@ async function wifi(key){
    finally{LocalZip.abort()}
   }
   try{await pull()}catch(e){failed.push('未刷新回执，请重新下载。'+e.message)}
-  alert('电脑确认 '+count+' 条（含重复），未确认 '+(rows.length-count)+' 条。手机原件保留。'+failed.join(' / '));return;
+  alert('电脑已确认 '+projects.length+' 个新项目，检查 '+count+' 条（含重复），未确认 '+(rows.length-count)+' 条。手机原件保留。'+failed.join(' / '));return;
  }
  if(op==='remove'){
   if(confirm('确认永久删除此条本机待发反馈和照片？请先核对电脑是否已接收。')){await removePending(outbox[k]);rectList()}return;
@@ -786,7 +905,7 @@ async function run(fn) {
     working = false;
   }
 }
-document.onclick = (e) => { if(e.target.id==="connectComputer"){Computer.open();return;}
+document.onclick = (e) => { if(["connectComputer","net"].includes(e.target.id)){Computer.open();return;}
   const b = e.target.closest('[data-a]');
   if (b) run(() => action(b.dataset.a));
 };

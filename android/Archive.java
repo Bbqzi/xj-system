@@ -11,7 +11,7 @@ public final class Archive {
  private volatile String reply;
  private boolean busy;
  @JavascriptInterface public synchronized boolean sync(String kind){
-  if(busy||!("catalog".equals(kind)||"checks".equals(kind)||"feedback".equals(kind)))return false;
+  if(busy||!("catalog".equals(kind)||"checks".equals(kind)||"feedback".equals(kind)||"project".equals(kind)))return false;
   try{
    if(!kind.equals("catalog")){out.close();out=null;}
    File zip=kind.equals("catalog")?null:temp;

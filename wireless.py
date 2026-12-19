@@ -76,6 +76,27 @@ def commit(auth,expected,kind,file,size):
         if space!=expected:s.fail('同步空间已切换',409)
         file.seek(0)
         try:
+            if kind=='project':
+                field.require(size<64000)
+                with zipfile.ZipFile(file) as z:
+                    field.require(z.getinfo('manifest.json').file_size<64000)
+                    m=json.loads(z.read('manifest.json'))
+                key=str(uuid.UUID(m['uid']))
+                data=m['data']
+                obj=app.Project(**{k:data[k] for k in ('name','type','address','contact','phone','year','target')},
+                    extra={'现场编号':key,'备注':str(data['note'])})
+                with s.connect(space,True) as (db,_):
+                    field.require(m['workspace']==db.execute('select uid from workspace_info').fetchone()[0])
+                    for pid,name,extra in db.execute('select id,name,extra from projects'):
+                        if json.loads(extra or '{}').get('现场编号')==key:
+                            return dict(pid=pid,uid=key,name=name)
+                    if db.execute('select 1 from projects where name=?',(obj.name,)).fetchone():
+                        return dict(conflict=True)
+                    pid=db.execute("INSERT INTO projects(id,name,type,address,contact,phone,extra) VALUES((SELECT max(coalesce((SELECT max(id) FROM projects),0),coalesce((SELECT highest FROM reserved_ids WHERE kind='projects'),0))+1),?,?,?,?,?,?)",app.values(obj)).lastrowid
+                    if obj.target is not None:
+                        field.require(len(obj.year)==4 and obj.year.isdigit())
+                        db.execute('update projects set annual=? where id=?',(json.dumps({obj.year:obj.target}),pid))
+                    return dict(pid=pid,uid=key,name=obj.name)
             if kind=='feedback':return feedback(space,file)
             return field.transfer(space,UploadFile(file=file,size=size),True,'{}','[]',app.Check,app.validate_check)
         except (ValueError,KeyError,TypeError,AttributeError,zipfile.BadZipFile,RuntimeError,OverflowError,EOFError):
@@ -83,7 +104,7 @@ def commit(auth,expected,kind,file,size):
 
 @p.api.post('/sync/v1/upload/{kind}')
 async def upload(kind:str,req:Request):
-    if kind not in ('checks','feedback'):s.fail('未知数据类型',404)
+    if kind not in ('checks','feedback','project'):s.fail('未知数据类型',404)
     auth=req.headers.get('authorization','')
     space=await run_in_threadpool(scope,auth)
     size=int(req.headers.get('content-length','0'))
